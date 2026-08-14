@@ -1,0 +1,6 @@
+# 中间产物 — 不进入版本管理
+*.xml
+*.json
+__pycache__/
+*.pyc
+.DS_Store

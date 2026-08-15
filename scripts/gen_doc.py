@@ -280,7 +280,7 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
     sorted_cq = sorted(cq_counter.items(), key=lambda x: x[1]["count"], reverse=True)[:10]
     for i, (cat, info) in enumerate(sorted_cq):
         pct = info["count"] / len(cq_for_ranking) * 100 if len(cq_for_ranking) > 0 else 0
-        summary = esc(gen_summary(info["items"], cat))
+        summary = esc(gen_summary(info["items"], cat)).replace(chr(10), '<br/>')
         triggers = make_category_trigger_links(info["items"], badcase_only=True)
         jiras = make_category_jira_links(info["items"], badcase_only=True)
         part3 += f"""<tr><td>{i+1}</td><td>{esc(cat)}</td><td>{info['count']}</td><td>{pct:.1f}%</td><td>{summary}</td><td>{triggers}</td><td>{jiras}</td></tr>"""
@@ -297,7 +297,7 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
     sorted_gs = sorted(gs_counter.items(), key=lambda x: x[1]["count"], reverse=True)[:10]
     for i, (cat, info) in enumerate(sorted_gs):
         pct = info["count"] / len(gs_for_ranking) * 100 if len(gs_for_ranking) > 0 else 0
-        summary = esc(gen_summary(info["items"], cat))
+        summary = esc(gen_summary(info["items"], cat)).replace(chr(10), '<br/>')
         triggers = make_category_trigger_links(info["items"], badcase_only=True)
         jiras = make_category_jira_links(info["items"], badcase_only=True)
         part3 += f"""<tr><td>{i+1}</td><td>{esc(cat)}</td><td>{info['count']}</td><td>{pct:.1f}%</td><td>{summary}</td><td>{triggers}</td><td>{jiras}</td></tr>"""
@@ -341,7 +341,7 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
             for cat, info in sorted(cq_c.items(), key=lambda x: x[1]["count"], reverse=True):
                 gc_count = sum(1 for x in info["items"] if x.get("is_goodcase"))
                 cat_label = esc(cat) + (" ✅goodcase" if gc_count else "")
-                summary = esc(gen_summary(info["items"], cat))
+                summary = esc(gen_summary(info["items"], cat)).replace(chr(10), '<br/>')
                 triggers = make_category_trigger_links(info["items"], badcase_only=False)
                 jiras = make_category_jira_links(info["items"], badcase_only=False)
                 part4 += f"""<tr><td>{cat_label}</td><td>{info['count']}</td><td>{summary}</td><td>{triggers}</td><td>{jiras}</td></tr>"""
@@ -357,7 +357,7 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
             for cat, info in sorted(gs_c.items(), key=lambda x: x[1]["count"], reverse=True):
                 gc_count = sum(1 for x in info["items"] if x.get("is_goodcase"))
                 cat_label = esc(cat) + (" ✅goodcase" if gc_count else "")
-                summary = esc(gen_summary(info["items"], cat))
+                summary = esc(gen_summary(info["items"], cat)).replace(chr(10), '<br/>')
                 triggers = make_category_trigger_links(info["items"], badcase_only=False)
                 jiras = make_category_jira_links(info["items"], badcase_only=False)
                 part4 += f"""<tr><td>{cat_label}</td><td>{info['count']}</td><td>{summary}</td><td>{triggers}</td><td>{jiras}</td></tr>"""

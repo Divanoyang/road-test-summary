@@ -18,6 +18,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # 查找 lark-cli 路径
@@ -37,25 +38,44 @@ def _find_lark_cli():
     raise FileNotFoundError("lark-cli not found. Please install lark-cli and add to PATH.")
 
 
-def _run_lark_cli(args, timeout=30):
+def _run_lark_cli(args, timeout=30, max_retries=3):
     """运行 lark-cli 命令，返回解析后的 JSON 数据。
+    失败时按指数退避重试（最多 max_retries 次）。
 
     args: lark-cli 参数列表（不含 lark-cli 本身）
     返回: dict (JSON 解析结果)
     """
     lark_path = _find_lark_cli()
     cmd = [lark_path] + args
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8")
-    if result.returncode != 0:
-        raise RuntimeError(f"lark-cli failed: {result.stderr[:200]}")
-    output = result.stdout.strip()
-    if not output:
-        raise RuntimeError(f"lark-cli returned empty output for: {' '.join(args[:3])}")
-    try:
-        return json.loads(output)
-    except json.JSONDecodeError:
-        # lark-cli 可能输出非 JSON 的错误信息
-        raise RuntimeError(f"lark-cli output not JSON: {output[:200]}")
+    last_err = None
+    for attempt in range(max_retries):
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8")
+            if result.returncode != 0:
+                last_err = RuntimeError(f"lark-cli failed: {result.stderr[:200]}")
+                if attempt < max_retries - 1:
+                    wait = 2 ** attempt  # 1s, 2s, 4s
+                    print(f"  [WARN] lark-cli 调用失败（{attempt+1}/{max_retries}），{wait}s 后重试...")
+                    time.sleep(wait)
+                    continue
+                raise last_err
+            output = result.stdout.strip()
+            if not output:
+                raise RuntimeError(f"lark-cli returned empty output for: {' '.join(args[:3])}")
+            try:
+                return json.loads(output)
+            except json.JSONDecodeError:
+                raise RuntimeError(f"lark-cli output not JSON: {output[:200]}")
+        except subprocess.TimeoutExpired as e:
+            last_err = e
+            if attempt < max_retries - 1:
+                wait = 2 ** attempt
+                print(f"  [WARN] lark-cli 超时（{attempt+1}/{max_retries}），{wait}s 后重试...")
+                time.sleep(wait)
+                continue
+            raise
+    if last_err:
+        raise last_err
 
 
 def _get_sheet_ids(token, sheet_names):
@@ -90,13 +110,17 @@ def _get_sheet_ids(token, sheet_names):
 
 
 def _get_sheet_row_count(token, sheet_id, sheets_data=None):
-    """获取 sheet 的实际行数。"""
+    """获取 sheet 的实际行数。默认 500（而非 105），防止大表截断。"""
+    DEFAULT_ROW_COUNT = 500
     if sheets_data:
         # 复用已有的 workbook-info 数据
         for s in sheets_data:
             if s["sheet_id"] == sheet_id:
-                return s.get("row_count", 105)
-        return 105
+                rc = s.get("row_count", DEFAULT_ROW_COUNT)
+                if rc == DEFAULT_ROW_COUNT:
+                    print(f"  [WARN] sheet_id={sheet_id} 行数未在 workbook-info 中，使用默认 {DEFAULT_ROW_COUNT}")
+                return rc
+        return DEFAULT_ROW_COUNT
     resp = _run_lark_cli([
         "sheets", "+workbook-info",
         "--spreadsheet-token", token,
@@ -106,8 +130,8 @@ def _get_sheet_row_count(token, sheet_id, sheets_data=None):
     sheets = resp.get("data", {}).get("sheets", [])
     for s in sheets:
         if s["sheet_id"] == sheet_id:
-            return s.get("row_count", 105)
-    return 105
+            return s.get("row_count", DEFAULT_ROW_COUNT)
+    return DEFAULT_ROW_COUNT
 
 
 def _read_c_column(token, sheet_id, start_row, end_row):
@@ -271,10 +295,18 @@ def _read_single_sheet(token, sheet_name, sheet_id, start_row=18, sheets_data=No
     end_row = max(row_count, start_row + 80)  # 至少读 80 行
     print(f"  📖 {sheet_name}: 行数 {row_count}, 读取范围 {start_row}-{end_row}")
 
-    # 2. 并行读取 3 批数据
-    c_data = _read_c_column(token, sheet_id, start_row, end_row)
-    am_data = _read_a_to_m_columns(token, sheet_id, start_row, end_row)
-    lm_data = _read_lm_columns(token, sheet_id, start_row, end_row)
+    # 2. 并行读取 3 批数据（C列 / A~M列 / L~M列）
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        fut_c = executor.submit(_read_c_column, token, sheet_id, start_row, end_row)
+        fut_am = executor.submit(_read_a_to_m_columns, token, sheet_id, start_row, end_row)
+        fut_lm = executor.submit(_read_lm_columns, token, sheet_id, start_row, end_row)
+        c_data = fut_c.result()
+        am_data = fut_am.result()
+        lm_data = fut_lm.result()
+
+    # C 列数据为空告警（可能是 cells-get 失败 / 限流）
+    if not c_data:
+        print(f"  ⚠️ {sheet_name}: C 列背景色读取为空，bg_color/is_goodcase/is_badcase 可能不准")
 
     # 3. 合并数据
     records = []

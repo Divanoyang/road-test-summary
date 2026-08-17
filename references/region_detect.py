@@ -52,15 +52,13 @@ def auto_detect_regions(raw_rows):
     """从原始行（含标记行）自动检测区域。
 
     标记行识别规则（外包填写不规范，需兼容多种写法）：
-    1. 检查 A列（region_marker）、B列（time）、C列（desc）是否含区域关键词
+    1. 仅检查 A列（region_marker）、B列（time）是否含区域关键词
+       C列不做检测——问题描述中可能包含"城区路口右转"等文字，不是区域标记
     2. 如果 A列或B列含区域关键词：
        - 该行是标记行，区域从该行开始生效
        - 即使 C列有描述内容，该行既是标记行也是数据行（计入该区域）
-    3. 如果 C列含区域关键词（A/B列没有）：
-       - C列内容就是"城区"/"高速"等且长度≤10 → 纯标记行
-       - C列有实质描述 → 不是标记行
-    4. 区域归一化：快速路→城区，高架→高速
-    5. 标记行之后的数据行归属该标记行的区域，直到下一个标记行
+    3. 区域归一化：快速路→城区，高架→高速
+    4. 标记行之后的数据行归属该标记行的区域，直到下一个标记行
 
     raw_rows: [(row, time, desc, ...), ...] 或含 region_marker 字段的 dict
 
@@ -120,9 +118,17 @@ def auto_detect_regions(raw_rows):
 
 def prompt_user_for_region(name, data):
     """无标记行时交互式询问用户区域类型。
+    非交互环境（无 TTY）下直接返回 None，并打印告警。
 
-    返回 regions 列表，或 None（用户选择跳过）。
+    返回 regions 列表，或 None（用户选择跳过 / 非交互环境）。
     """
+    import sys
+    # 非交互环境下不挂起，直接返回 None
+    if not sys.stdin.isatty():
+        print(f"⚠️ {name}: 非交互环境，跳过交互式询问。"
+              f"请通过 --regions 参数显式指定区域类型，格式: {name}:1/2/3")
+        return None
+
     print(f"\n⚠️ {name}: 未找到区域标记行，请确认该 sheet 的区域类型")
     print(f"  1) 全部城区")
     print(f"  2) 全部高速")

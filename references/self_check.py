@@ -113,15 +113,16 @@ def run_self_check(xml_parts, data):
     safety_rows = re.findall(r'<tr>(.*?)</tr>', xml_parts.get('part2', ''), re.S)
     both_links_rows = []
     for r in safety_rows:
-        has_jira = 'jira' in r.lower() and '<a href=' in r and 'MONO-' in r
+        # 通用 jira key 格式：大写字母+横杠+数字（如 MONO-123、PROJ-456）
+        has_jira = 'jira' in r.lower() and '<a href=' in r and re.search(r'[A-Z][A-Z0-9]+-\d+', r)
         has_trigger = 'saturnv' in r.lower() and '<a href=' in r
         if has_jira and has_trigger:
             both_links_rows.append(r)
     results.append(check("C2", len(both_links_rows) == 0, f"jira行trigger留空: {len(both_links_rows)}行违规"))
 
-    # C3: jira 显示名格式
+    # C3: jira 显示名格式（通用 jira key 格式）
     jira_names = re.findall(r'<a href="[^"]*jira[^"]*">([^<]+)</a>', all_xml)
-    bad_jira = [n for n in jira_names if not re.match(r'MONO-\d+', n)]
+    bad_jira = [n for n in jira_names if not re.match(r'^[A-Z][A-Z0-9]+-\d+$', n)]
     results.append(check("C3", len(bad_jira) == 0, f"jira名称格式: {len(bad_jira)}个不合格" + (f" ({bad_jira[:3]})" if bad_jira else "")))
 
     # C4: trigger/jira 显示名格式 — 禁止死文字
@@ -193,22 +194,27 @@ def run_self_check(xml_parts, data):
     # C13: TOP 表 trigger/jira 列链接检查（badcase_only=True 过滤是否生效）
     # 仅当该分类存在"带链接的 badcase"但 TOP 表未贴链接时才 FAIL
     part3 = xml_parts.get('part3', '')
-    top_tables = re.findall(r'<table>(.*?)</table>', part3, re.S)
+    # 通过 <h2>城区/高速 Top 10</h2> 标题定位区域（不依赖表顺序假设，纯城区/纯高速场景安全）
+    region_table_pairs = re.findall(
+        r'<h2>(城区|高速)\s*Top\s*10</h2>\s*<table>(.*?)</table>',
+        part3, re.S
+    )
 
-    # 构建分类→带链接badcase索引
+    # 构建分类→带链接badcase索引（按区域分组，避免城区 badcase 影响高速 TOP 表判断）
+    # key: (region, category)，region 为 "城区" 或 "高速"
     badcase_with_links_by_cat = {}
     for item in data.get("all_results", []):
         if item.get("is_badcase"):
             has_link = bool(item.get("trigger_url", "")) or bool(item.get("jira_url", "")) or bool(item.get("trigger", "")) or bool(item.get("jira", ""))
             if has_link:
                 cat = item["category"]
-                if cat not in badcase_with_links_by_cat:
-                    badcase_with_links_by_cat[cat] = 0
-                badcase_with_links_by_cat[cat] += 1
+                region = item.get("region", "城区")
+                key = (region, cat)
+                badcase_with_links_by_cat[key] = badcase_with_links_by_cat.get(key, 0) + 1
 
     top_link_issues = []
-    for i, t in enumerate(top_tables):
-        rows = re.findall(r'<tr>(.*?)</tr>', t, re.S)
+    for table_region, table_xml in region_table_pairs:
+        rows = re.findall(r'<tr>(.*?)</tr>', table_xml, re.S)
         for j, row in enumerate(rows):
             cells = re.findall(r'<td[^>]*>(.*?)</td>', row, re.S)
             if len(cells) >= 7:
@@ -217,10 +223,10 @@ def run_self_check(xml_parts, data):
                 jira_cell = cells[6]
                 has_trigger_link = '<a href=' in trigger_cell if trigger_cell else False
                 has_jira_link = '<a href=' in jira_cell if jira_cell else False
-                # 仅当该分类存在带链接的 badcase 但 TOP 表链接为空时记录
+                # 仅当该分类在当前区域下存在带链接的 badcase 但 TOP 表链接为空时记录
                 if not has_trigger_link and not has_jira_link:
-                    if badcase_with_links_by_cat.get(cat_name, 0) > 0:
-                        top_link_issues.append(f"表{i+1}行{j}: {cat_name}({badcase_with_links_by_cat[cat_name]}个badcase有链接)")
+                    if badcase_with_links_by_cat.get((table_region, cat_name), 0) > 0:
+                        top_link_issues.append(f"{table_region}表行{j}: {cat_name}({badcase_with_links_by_cat[(table_region, cat_name)]}个{table_region}badcase有链接)")
     results.append(check("C13", len(top_link_issues) == 0, f"TOP表trigger/jira链接: {len(top_link_issues)}个分类为空" + (f"({top_link_issues[:3]})" if top_link_issues else "")))
 
     # ---- 汇总 ----
@@ -248,7 +254,7 @@ def _fetch_doc_content(doc_token):
     try:
         result = subprocess.run(
             [lark_path, "docs", "+fetch", "--doc", doc_token, "--as", "user", "--format", "json"],
-            capture_output=True, text=True, timeout=30
+            capture_output=True, text=True, timeout=30, encoding="utf-8"
         )
         if result.returncode != 0:
             stderr = result.stderr[:200] if result.stderr else "无 stderr 输出"
@@ -281,7 +287,7 @@ def _count_links_in_content(content, link_type="trigger"):
     if link_type == "trigger":
         return len(re.findall(r'<a href="[^"]*saturnv[^"]*">', content))
     elif link_type == "jira":
-        return len(re.findall(r'<a href="[^"]*">(MONO-\d+)</a>', content))
+        return len(re.findall(r'<a href="[^"]*">([A-Z][A-Z0-9]+-\d+)</a>', content))
     return 0
 
 
@@ -320,20 +326,21 @@ def run_post_write_check(doc_token, data):
         else:
             print(f"  [PASS] 章节存在: {sec}")
 
-    # 4. 检查总条数
+    # 4. 检查总条数（正则边界：前不能是数字，避免"146条"误匹配"1146条"）
     total = data.get("total", {})
     total_all = total.get("all", 0)
-    total_str = f"{total_all}条"
-    if total_str in content:
+    total_pattern = rf'(?<!\d){total_all}条'
+    if re.search(total_pattern, content):
         print(f"  [PASS] 总条数 {total_all} 与文档一致")
     else:
         issues.append({"level": "ERROR", "detail": f"总条数 {total_all} 未在文档中找到"})
         print(f"  [FAIL] 总条数 {total_all} 未在文档中找到")
 
-    # 5. 检查安全类 callout 数字
+    # 5. 检查安全类 callout 数字（同样用正则边界）
     safety_count = len(data.get("safety_items", []))
     safety_str = f"安全类问题共{safety_count}条"
-    if safety_str in content:
+    safety_pattern = rf'安全类问题共(?<!\d){safety_count}条'
+    if re.search(safety_pattern, content):
         print(f"  [PASS] 安全类问题 {safety_count} 条标注正确")
     else:
         issues.append({"level": "ERROR", "detail": f"安全类问题条数 {safety_count} 未在文档中找到"})

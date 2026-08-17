@@ -198,11 +198,9 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
                 "region_marker": r.get("region_marker", ""),
             }, r["row"], r.get("time", ""), r.get("desc", "")) for r in records]
             detected = auto_detect_regions(raw_rows)
-            if detected is None:
-                print(f"⚠️⚠️⚠️ [SKIP] {name}: 第一个标记行之前有数据，无法确定区域，请手动确认")
-                skipped_sheets.append(name)
-                continue
-            elif detected == []:
+            # None（第一标记行之前有数据）和 []（无标记行）都走询问/手动指定流程
+            if detected is None or detected == []:
+                # 优先尝试 --regions 参数
                 manual_regions = _parse_regions_param(args.get("regions", ""), name)
                 if manual_regions:
                     first_row = records[0]["row"] if records else 18
@@ -222,7 +220,13 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
                         regions = []
                     if regions:
                         print(f"📌 {name}: 使用 --regions 参数指定为: {regions}")
+                    else:
+                        skipped_sheets.append(name)
+                        continue
                 else:
+                    # 无 --regions 参数 → 询问用户（非交互环境会直接返回 None）
+                    if detected is None:
+                        print(f"⚠️ {name}: 第一个标记行之前有数据，无法确定区域，需要手动确认")
                     regions = prompt_user_for_region(name, raw_rows)
                     if regions is None:
                         skipped_sheets.append(name)
@@ -239,6 +243,10 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
 
         chengqu = [x for x in valid_results if x["region"] == "城区"]
         gaosu = [x for x in valid_results if x["region"] == "高速"]
+        unclassified = [x for x in valid_results if x["region"] == "未分类"]
+
+        if unclassified:
+            print(f"  ⚠️ {name}: {len(unclassified)} 条记录区域未分类，行号: {[x['row'] for x in unclassified[:5]]}")
 
         sheet_stats.append({
             "name": name,
@@ -246,6 +254,7 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
             "total": len(valid_results),
             "chengqu": len(chengqu),
             "gaosu": len(gaosu),
+            "unclassified": len(unclassified),  # 新增字段
             "goodcases": len(gc_results),
         })
 
@@ -261,7 +270,9 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
         print(f"⚠️ 请求 {len(requested_names)} 个 sheet，实际处理 {len(sheet_stats)} 个，跳过 {len(skipped_sheets)} 个: {', '.join(skipped_sheets)}")
 
     safety_cats = ["碰撞风险/安全接管", "闯红黄灯"]
-    safety_items = [x for x in all_results if x["category"] in safety_cats]
+    # 排除 goodcase：正面评价不应计入"安全问题"
+    safety_items = [x for x in all_results
+                    if x["category"] in safety_cats and not x.get("is_goodcase")]
     print(f"\n=== 安全类问题 ===")
     print(f"安全类问题共{len(safety_items)}条:")
     for item in safety_items:
@@ -269,8 +280,9 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
         print(f"  [{item['sheet']}] Row{item['row']} [{item['region']}] {item['desc']}  {bad_mark}")
 
     index = index_by_sheet_region(all_results)
-    chengqu_items = index["by_region"].get("城区", [])
-    gaosu_items = index["by_region"].get("高速", [])
+    # TOP10 排名排除 goodcase（与 gen_doc.py 对齐）
+    chengqu_items = [x for x in index["by_region"].get("城区", []) if not x.get("is_goodcase")]
+    gaosu_items = [x for x in index["by_region"].get("高速", []) if not x.get("is_goodcase")]
 
     chengqu_counter = count_by_category(chengqu_items)
     gaosu_counter = count_by_category(gaosu_items)
@@ -312,10 +324,19 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
         for s in sheet_stats:
             s["goodcases"] = sum(1 for x in all_results if x.get("is_goodcase") and x["sheet"] == s["name"])
 
-    _bg_overridden = bool(args["bg"]) or bool(args["token"])
+    # bg_source: "file"=从 --bg 文件覆盖；"feishu_api"=飞书直读时已读取真实 bg；"none"=CSV 解析（不准）
+    if args["bg"]:
+        bg_source = "file"
+    elif args["token"]:
+        bg_source = "feishu_api"
+    else:
+        bg_source = "none"
+    # 保留 _bg_overridden 用于向后兼容（gen_doc.py 检查），语义为"bg 已确定，无需再覆盖"
+    _bg_overridden = bg_source in ("file", "feishu_api")
 
     output_data = {
         "_bg_overridden": _bg_overridden,
+        "bg_source": bg_source,  # 新增
         "report_date": report_date,
         "sheet_stats": sheet_stats,
         "total": {"all": total_all, "chengqu": total_chengqu, "gaosu": total_gaosu, "goodcases": all_goodcases},
@@ -332,6 +353,22 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
         print(f"\n统计结果已写入 {args['output']}")
 
     return output_data
+
+
+def fix_secondary_categories(stats):
+    """Step 2.5 AI 修改 category 后，清理 secondary_categories 中的主类别本身。
+    供 SKILL.md 流程显式调用。
+
+    用法：
+        from scripts.process_data import fix_secondary_categories
+        stats = fix_secondary_categories(stats)
+    """
+    for item in stats.get("all_results", []):
+        primary = item.get("category")
+        secondary = item.get("secondary_categories", [])
+        if primary and secondary:
+            item["secondary_categories"] = [s for s in secondary if s != primary]
+    return stats
 
 
 # ============================================================

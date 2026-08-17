@@ -71,7 +71,8 @@ def extract_jira_name(url, fallback_text):
     if fallback_text:
         return fallback_text
     if url:
-        m = _re.search(r'(MONO-\d+)', url)
+        # 通用 jira key 格式：大写字母+横杠+数字（如 MONO-123、PROJ-456）
+        m = _re.search(r'([A-Z][A-Z0-9]+-\d+)', url)
         if m:
             return m.group(1)
     return ""
@@ -172,6 +173,8 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
             bg_colors = json.load(f)
 
     # ---- 2. 合并链接和背景色 ----
+    # _bg_overridden=True 表示 process_data 已通过 --bg 文件或飞书 API 获取真实 bg，
+    # 此处无需再用 --bg 文件重复覆盖
     if bg_file and not data.get("_bg_overridden", False):
         from references.bg_color_override import override_bg_colors
         override_bg_colors(data["all_results"], data["safety_items"], bg_file)
@@ -191,7 +194,9 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
             item["jira"] = texts["1"]
 
     safety_cats = ["碰撞风险/安全接管", "闯红黄灯"]
-    data["safety_items"] = [x for x in data["all_results"] if x["category"] in safety_cats]
+    # 排除 goodcase：与 process_data.py 的过滤逻辑保持一致
+    data["safety_items"] = [x for x in data["all_results"]
+                            if x["category"] in safety_cats and not x.get("is_goodcase")]
 
     index = index_by_sheet_region(data["all_results"])
 
@@ -305,18 +310,21 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
     part3 += """</tbody>
 </table>"""
 
-    cq_top3 = sorted_cq[:3]
-    gs_top3 = sorted_gs[:3]
-    cq_top3_str = "、".join([f"{esc(cat)}({info['count']}条,{info['count']/len(cq_for_ranking)*100:.1f}%)" for cat, info in cq_top3])
-    gs_top3_str = "、".join([f"{esc(cat)}({info['count']}条,{info['count']/len(gs_for_ranking)*100:.1f}%)" for cat, info in gs_top3])
+    def _region_summary(items_for_ranking, sorted_top, region_name):
+        """生成区域 TOP3 总结段落，区域为空时返回友好提示（避免 IndexError / 除零）。"""
+        if not items_for_ranking or not sorted_top:
+            return f"<p><strong>{region_name}总结：</strong>本次测试{region_name}场景无有效数据。</p>"
+        total = len(items_for_ranking)
+        top3 = sorted_top[:3]
+        top3_str = "、".join([f"{esc(cat)}({info['count']}条,{info['count']/total*100:.1f}%)" for cat, info in top3])
+        top1_name = esc(top3[0][0])
+        top1_pct = top3[0][1]['count'] / total * 100
+        top3_pct = sum(x[1]['count'] for x in top3) / total * 100
+        return (f"<p><strong>{region_name}总结：</strong>前{len(top3)}类问题{top3_str}，"
+                f"合计占{region_name}总数{top3_pct:.1f}%。{top1_name}占比{top1_pct:.1f}%，需重点关注。</p>")
 
-    cq_top1_name = esc(cq_top3[0][0]) if cq_top3 else ""
-    cq_top1_pct = cq_top3[0][1]['count'] / len(cq_for_ranking) * 100 if cq_for_ranking and cq_top3 else 0
-    gs_top1_name = esc(gs_top3[0][0]) if gs_top3 else ""
-    gs_top1_pct = gs_top3[0][1]['count'] / len(gs_for_ranking) * 100 if gs_for_ranking and gs_top3 else 0
-
-    part3 += f"""<p><strong>城区总结：</strong>前3类问题{cq_top3_str}，合计占城区总数{(sum(x[1]['count'] for x in cq_top3)/len(cq_for_ranking)*100 if cq_for_ranking else 0):.1f}%，是城区的主要问题。{cq_top1_name}占比{cq_top1_pct:.1f}%，需重点关注。</p>
-<p><strong>高速总结：</strong>前3类问题{gs_top3_str}，合计占高速总数{(sum(x[1]['count'] for x in gs_top3)/len(gs_for_ranking)*100 if gs_for_ranking else 0):.1f}%。{gs_top1_name}占{gs_top1_pct:.1f}%，是高速最突出问题。</p>"""
+    part3 += _region_summary(cq_for_ranking, sorted_cq, "城区")
+    part3 += _region_summary(gs_for_ranking, sorted_gs, "高速")
 
     # ---- Part 4: 各车详情 ----
     colgroup_5col_detail = '<colgroup><col span="1" width="150"/><col span="1" width="50"/><col span="1" width="300"/><col span="1" width="200"/><col span="1" width="120"/></colgroup>'

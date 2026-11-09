@@ -4,3 +4,5 @@
 __pycache__/
 *.pyc
 .DS_Store
+*.egg-info/
+!references/sample_input.json

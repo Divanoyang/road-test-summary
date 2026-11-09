@@ -53,7 +53,7 @@ C 列（现象描述）的单元格底色有特殊含义：
 |------|------|------|
 | **橙色** `#ff8800` | badcase，需要研发解决 | 在安全汇总和各车详情中标注「‼️底色标记重点」，trigger/jira 列会贴链接 |
 | **柠檬绿** `#b3d600` | goodcase，正面评价 | 计入统计，在文档中单独汇总 Goodcase 场景表 |
-| 无底色/白色 | 普通问题 | 正常统计，详情表不贴链接 |
+| 无底色/白色 | 普通问题 | 正常统计；详情表对所有 case 贴链接（有则贴），TOP 表仅贴 badcase |
 
 ### 不要写入 C 列的内容
 
@@ -137,9 +137,13 @@ road-test-summary/
 │   ├── feishu_reader.py          # 飞书数据读取（含重试）
 │   ├── bg_color_override.py      # 背景色覆盖
 │   └── stats_utils.py            # 统计工具函数
-└── scripts/                      # 执行脚本
-    ├── process_data.py           # 数据读取和分类统计
-    └── gen_doc.py                # XML 生成和自检
+├── scripts/                      # 执行脚本
+│   ├── process_data.py           # 数据读取和分类统计
+│   └── gen_doc.py                # XML 生成和自检
+└── tests/                        # 最小单测（python -m unittest discover -s tests）
+    ├── test_keyword_rules.py     # 分类边界回归
+    ├── test_region_detect.py    # 区域标记检测
+    └── test_line_crossing_summary.py  # 摘要归一化
 ```
 
 ### 执行流程（6 步）
@@ -162,7 +166,7 @@ Step 6: run_post_write_check 回读文档实际渲染内容验证
 - C1~C13: 超链接、jira 行 trigger 留空、jira 名称格式、trigger 名称格式、底色标记、goodcase 标记、多链接分行、URL 双引号编码、链接数 ≤ 总记录数、badcase 合理性、区域完整性、badcase 无链接告警、TOP 表链接完整性
 
 **写入后回读检查**：
-- 章节标题、总条数（正则边界匹配）、安全类 callout 数字、badcase 底色标记、goodcase 汇总表、超链接数量
+- 章节标题、总条数（正则边界匹配）、安全类 callout 数字、badcase 底色标记、goodcase 汇总表、超链接数量、trigger/jira 链接显示名逐条校验
 
 ### 区域检测兜底机制
 
@@ -190,7 +194,16 @@ Step 6: run_post_write_check 回读文档实际渲染内容验证
 3. 保存临时 input JSON，调用 `process_stats(input_file=...)` 走 JSON 输入模式
 4. 合并到主 stats 时**必须重算** total/top10/goodcase_items/safety_items（否则总览数字与详情表不一致）
 
-### 最近更新（2026-08-17，v1.1.0）
+### 最近更新（2026-11-09，v1.2.0）
+
+**v1.2.0（2026-11-09）**：
+- 分类修复 4 处：HMI 大小写不命中、"不走直线"、"未绕行"、"非效率接管"
+- `SAFETY_CATEGORIES` 常量统一安全类定义；回读检查补齐链接显示名逐条校验
+- XML/stats 输出固定写入 skill 目录；`--output` 默认名自动带车辆标识
+- 新增 tests/ 最小单测；egg-info 移出版本库；SKILL.md 删除关键词表副本
+- 修复 Windows GBK 管道下 emoji print 崩溃：入口统一 ensure_utf8_stdio()，stdout/stderr 重配 UTF-8
+
+**v1.1.0（2026-08-17）**：
 
 **摘要信息保留**：
 - `_normalize_desc` 删除数值/方向/噪点词洗涤规则，保留完整信息
@@ -219,6 +232,7 @@ Step 6: run_post_write_check 回读文档实际渲染内容验证
 
 ### 版本历史
 
+- **v1.2.0**（2026-11-09）：分类修复 + 链接校验 + 单测 + 仓库清理 + 文档收敛
 - **v1.0.0**（2026-08-15）：初始稳定版
 - **v1.1.0**（2026-08-17）：代码体检修复 + 摘要信息保留 + 新增 2 类
 - **v1.1.1**（2026-08-17）：README 同步更新

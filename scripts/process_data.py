@@ -24,7 +24,8 @@ from collections import defaultdict
 _SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SKILL_DIR not in sys.path:
     sys.path.insert(0, _SKILL_DIR)
-from references.keyword_rules import classify, is_goodcase, is_badcase_bg, is_non_description, KEYWORD_RULES
+from references.console_utils import ensure_utf8_stdio
+from references.keyword_rules import classify, is_goodcase, is_badcase_bg, is_non_description, KEYWORD_RULES, SAFETY_CATEGORIES
 from references.region_detect import auto_detect_regions, get_region, prompt_user_for_region
 from references.line_crossing_summary import gen_summary, gen_yaline_summary
 from references.bg_color_override import override_bg_colors
@@ -144,10 +145,21 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
 
     返回：统计数据dict，可直接传给 gen_document()
     """
+    if not output:
+        # 默认文件名自动带车辆标识，禁止回退无标识的 stats_output.json
+        if sheets:
+            first_sheet = [s.strip() for s in sheets.split(",") if s.strip()][0]
+            output = "stats_%s.json" % first_sheet
+        elif input_file:
+            output = "stats_%s.json" % os.path.splitext(os.path.basename(input_file))[0]
+        else:
+            output = "stats_output.json"
+    output_path = output if os.path.isabs(output) else os.path.join(_SKILL_DIR, output)
     args = {"token": token, "sheets": sheets, "regions": regions,
-            "output": output or "stats_output.json", "bg": bg,
+            "output": output_path, "bg": bg,
             "input": input_file, "start_row": start_row}
 
+    ensure_utf8_stdio()
     print("=" * 60)
     print("路测跟车记录统计")
     print("=" * 60)
@@ -269,7 +281,7 @@ def process_stats(token="", sheets="", regions="", output="", bg="", input_file=
     if skipped_sheets:
         print(f"⚠️ 请求 {len(requested_names)} 个 sheet，实际处理 {len(sheet_stats)} 个，跳过 {len(skipped_sheets)} 个: {', '.join(skipped_sheets)}")
 
-    safety_cats = ["碰撞风险/安全接管", "闯红黄灯"]
+    safety_cats = SAFETY_CATEGORIES
     # 排除 goodcase：正面评价不应计入"安全问题"
     safety_items = [x for x in all_results
                     if x["category"] in safety_cats and not x.get("is_goodcase")]

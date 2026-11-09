@@ -1,3 +1,0 @@
-[console_scripts]
-road-test-gen-doc = gen_doc:main
-road-test-process = process_data:main

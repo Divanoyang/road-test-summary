@@ -23,6 +23,8 @@ import subprocess
 import os
 from collections import defaultdict
 
+from references.console_utils import ensure_utf8_stdio
+
 # 复用 feishu_reader 的 lark-cli 查找逻辑
 def _find_lark_cli():
     from shutil import which
@@ -54,7 +56,7 @@ def check(id, condition, detail):
 
 
 def run_self_check(xml_parts, data):
-    """执行全部 17 项自检。任何一项 FAIL → 返回 False。"""
+    """执行全部 19 项自检（S1~S6 结构 + C1~C13 内容）。任何一项 FAIL → 返回 False。"""
     print("\n=== 输出自检 ===")
     results = []
 
@@ -300,6 +302,7 @@ def run_post_write_check(doc_token, data):
 
     返回：issues 列表，每条为 {"level": "ERROR"|"WARN", "detail": str}
     """
+    ensure_utf8_stdio()
     import sys
     print("\n=== 写入后回读检查 ===")
     issues = []
@@ -372,10 +375,52 @@ def run_post_write_check(doc_token, data):
         issues.append({"level": "ERROR", "detail": "文档中没有任何超链接"})
         print(f"  [FAIL] 文档中没有任何超链接")
 
-    # 9. 检查 trigger/jira 链接
+    # 9. 检查 trigger/jira 链接（总量下限 + 每条链接的显示名逐条出现在文档中）
     all_results = data.get("all_results", [])
     expected_trigger = sum(1 for x in all_results if x.get("trigger_url") and not x.get("jira_url"))
     expected_jira = sum(1 for x in all_results if x.get("jira_url"))
+    actual_trigger = _count_links_in_content(content, "trigger")
+    actual_jira = _count_links_in_content(content, "jira")
+
+    def _link_display_name(item):
+        """从数据中提取该条记录链接的显示名（与 gen_doc 的提取规则一致）。"""
+        if item.get("jira_url"):
+            m = re.search(r'([A-Z][A-Z0-9]+-[0-9]+)', str(item.get("jira", "") or ""))
+            if m:
+                return m.group(1)
+            m = re.search(r'([A-Z][A-Z0-9]+-[0-9]+)', str(item["jira_url"]))
+            return m.group(1) if m else ""
+        if item.get("trigger_url"):
+            text = str(item.get("trigger", "") or "").strip()
+            if text:
+                return text
+            clean_url = re.sub(r'[?#].*$', '', str(item["trigger_url"]))
+            m = re.search(r'/([^/]+)$', clean_url)
+            if m:
+                return m.group(1)
+            m = re.search(r'itemId=([a-f0-9]+)', str(item["trigger_url"]))
+            return m.group(1) if m else ""
+        return ""
+
+    missing_links = []
+    for item in all_results:
+        name = _link_display_name(item)
+        if not name:
+            continue
+        if name not in content:
+            missing_links.append("%s:Row%s %s" % (item["sheet"], item["row"], name))
+    if missing_links:
+        issues.append({"level": "ERROR", "detail": "%d 条记录的链接显示名未在文档中找到: %s%s" % (len(missing_links), missing_links[:5], " 等" if len(missing_links) > 5 else "")})
+        print("  [FAIL] 链接显示名缺失 %d 条: %s" % (len(missing_links), missing_links[:5]))
+    else:
+        print("  [PASS] 链接显示名全部存在（期望 trigger %d / jira %d，实际 saturnv %d / jira %d）" % (expected_trigger, expected_jira, actual_trigger, actual_jira))
+
+    total_links = content.count("<a href=")
+    if total_links < expected_trigger + expected_jira:
+        issues.append({"level": "ERROR", "detail": "链接总数不足: 文档 %d < 至少应含 %d" % (total_links, expected_trigger + expected_jira)})
+        print("  [FAIL] 链接总数 %d < 期望下限 %d" % (total_links, expected_trigger + expected_jira))
+    else:
+        print("  [PASS] 链接总数 %d >= 期望下限 %d" % (total_links, expected_trigger + expected_jira))
 
     # 汇总
     print(f"\n  --- 回读检查完成 ---")

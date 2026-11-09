@@ -20,6 +20,8 @@ from collections import defaultdict
 _SKILL_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _SKILL_DIR not in sys.path:
     sys.path.insert(0, _SKILL_DIR)
+from references.console_utils import ensure_utf8_stdio
+from references.keyword_rules import SAFETY_CATEGORIES
 from references.line_crossing_summary import gen_summary, gen_yaline_summary
 from references.self_check import run_self_check
 from references.stats_utils import count_by_category, index_by_sheet_region
@@ -142,8 +144,12 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
 
     返回：dict，包含 part1~part4 的 XML 字符串和自检结果
     """
+    ensure_utf8_stdio()
     # ---- 1. 加载数据 ----
     if stats is None and stats_file:
+        # 相对路径统一解析到 skill 目录（与 process_stats 的输出位置一致）
+        if not os.path.isabs(stats_file):
+            stats_file = os.path.join(_SKILL_DIR, stats_file)
         with open(stats_file, "r", encoding="utf-8") as f:
             data = json.load(f)
     elif stats is not None:
@@ -193,7 +199,7 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
         if texts.get("1"):
             item["jira"] = texts["1"]
 
-    safety_cats = ["碰撞风险/安全接管", "闯红黄灯"]
+    safety_cats = SAFETY_CATEGORIES
     # 排除 goodcase：与 process_data.py 的过滤逻辑保持一致
     data["safety_items"] = [x for x in data["all_results"]
                             if x["category"] in safety_cats and not x.get("is_goodcase")]
@@ -380,14 +386,17 @@ def gen_document(stats=None, stats_file="", links_file="", cells_file="", bg_fil
 
     # ---- 4. 写文件（支持 output_prefix 会话隔离） ----
     _p = f"{output_prefix}_" if output_prefix else ""
-    with open(f"{_p}part1_overview.xml", "w", encoding="utf-8") as f:
-        f.write(part1)
-    with open(f"{_p}part2_safety.xml", "w", encoding="utf-8") as f:
-        f.write(part2)
-    with open(f"{_p}part3_top.xml", "w", encoding="utf-8") as f:
-        f.write(part3)
-    with open(f"{_p}part4_detail.xml", "w", encoding="utf-8") as f:
-        f.write(part4)
+    # 输出固定写入 skill 目录（与 SKILL.md Step 0 清理路径一致），不依赖运行时 CWD
+    for _name, _content in (
+        ("part1_overview.xml", part1),
+        ("part2_safety.xml", part2),
+        ("part3_top.xml", part3),
+        ("part4_detail.xml", part4),
+    ):
+        _path = os.path.join(_SKILL_DIR, _p + _name)
+        with open(_path, "w", encoding="utf-8") as f:
+            f.write(_content)
+        print(f"  写入 {_path}")
 
     # ---- 5. 自检 ----
     xml_parts = {

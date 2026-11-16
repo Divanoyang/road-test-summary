@@ -1,0 +1,28 @@
+# AGENTS.md — Codex 维护约定
+
+本文件供在本仓库工作的 AI 会话自动加载。skill 的运行流程见 SKILL.md，使用说明见 README.md。
+
+## 代码修改
+
+- 禁止临时生成脚本替代现有实现；修改逻辑直接改 `references/` 或 `scripts/`，保持 import 调用方式
+- 分类关键词唯一来源是 `references/keyword_rules.py`（30 类）；SKILL.md 不维护关键词副本
+- 安全类定义统一用 `references/keyword_rules.py` 的 `SAFETY_CATEGORIES`，禁止在别处重新硬编码
+
+## 测试
+
+- 改完必须跑：`python -B -m unittest discover -s tests -v`（系统 PATH 无 python 时用 Codex bundled python）
+- 修改 `references/` 后先删 `references/__pycache__` 再测试，确保新代码被加载
+
+## 版本与推送
+
+- 语义化 tag；大版本更新前先给当前稳定版打 tag
+- Codex 沙箱无法访问 github.com：commit/tag 在本地完成，推送由用户在自己 PowerShell 执行 `git push origin main --tags`
+
+## 中间文件约定
+
+- gen_doc 的 XML 与 process_stats 的相对路径 stats 固定写入本仓库目录
+- 中间文件名必须带车辆/会话前缀；每次运行前清理 `part*.xml`、`doc*.xml`、`stats_*.json`、`batch*.xml`
+
+## 相关目录（不在本仓库）
+
+- `D:\Test dev\001-实车路测总结skill` 是项目工作区：原始数据、历史产物、`.workbuddy/memory/MEMORY.md` 项目记忆；该目录无 git，修改需提权

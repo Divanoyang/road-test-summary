@@ -26,3 +26,9 @@
 ## 相关目录（不在本仓库）
 
 - `D:\Test dev\001-实车路测总结skill` 是项目工作区：原始数据、历史产物、`.workbuddy/memory/MEMORY.md` 项目记忆；该目录无 git，修改需提权
+
+## Codex 安装与运行
+
+- 本仓库通过目录联接（junction）安装为 Codex 技能：~/.codex/skills/road-test-summary → 本目录；在此处修改，WorkBuddy 与 Codex 两边同步生效
+- lark-cli 由 WorkBuddy 内置于 ~/.workbuddy/binaries/node/cli-connector-packages/lark-cli.cmd；查找顺序为 LARK_CLI 环境变量 → PATH → 该连接器目录
+- Codex 沙箱默认拦截外网与家目录遍历：调用 lark-cli 的命令（process_stats、gen_document、run_post_write_check）必须提权执行

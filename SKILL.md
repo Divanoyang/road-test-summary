@@ -423,6 +423,7 @@ if issues:
 - 用户 open_id: 通过 `lark-cli auth status` 获取当前用户 open_id
 - **区域类型禁止默认为城区。AI 必须根据每个 sheet 的路线描述（A列）和问题描述内容判断区域类型，无法确定时必须询问用户确认。通过 `--regions` 参数传入。**
 - **列宽说明**：飞书文档 API 会丢弃 colgroup 中的 width 属性，创建文档后需提示用户手动调整列宽
+- **Codex 沙箱注意**：飞书网络访问与家目录遍历默认被 Codex 沙箱拦截，凡调用 lark-cli 的命令（process_stats、gen_document、run_post_write_check）需提权执行；lark-cli 位置可通过 LARK_CLI 环境变量显式指定
 
 ## 并行会话安全（重要）
 

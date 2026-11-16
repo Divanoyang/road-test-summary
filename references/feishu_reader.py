@@ -23,19 +23,30 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 # 查找 lark-cli 路径
 def _find_lark_cli():
-    """查找 lark-cli 可执行文件路径"""
+    """查找 lark-cli 可执行文件路径。
+
+    查找顺序：LARK_CLI 环境变量 → PATH → WorkBuddy 连接器包 → 旧版路径。
+    WorkBuddy 内置位置：~/.workbuddy/binaries/node/cli-connector-packages/
+    """
     from shutil import which
+    env_path = os.environ.get("LARK_CLI", "")
+    if env_path and os.path.exists(env_path):
+        return env_path
     path = which("lark-cli")
     if path:
         return path
-    # Windows 常见安装路径
-    for p in [
-        os.path.join(os.path.expanduser("~"), ".workbuddy", "bin", "lark-cli"),
+    home = os.path.expanduser("~")
+    connector_dir = os.path.join(home, ".workbuddy", "binaries", "node", "cli-connector-packages")
+    candidates = [
+        os.path.join(connector_dir, "lark-cli.cmd"),  # Windows shim
+        os.path.join(connector_dir, "lark-cli"),      # bash shim
+        os.path.join(home, ".workbuddy", "bin", "lark-cli"),
         os.path.join(os.environ.get("LOCALAPPDATA", ""), "lark-cli", "lark-cli.exe"),
-    ]:
-        if os.path.exists(p):
+    ]
+    for p in candidates:
+        if p and os.path.exists(p):
             return p
-    raise FileNotFoundError("lark-cli not found. Please install lark-cli and add to PATH.")
+    raise FileNotFoundError("lark-cli not found. Please install lark-cli and add to PATH, or set LARK_CLI to its full path.")
 
 
 def _run_lark_cli(args, timeout=30, max_retries=3):

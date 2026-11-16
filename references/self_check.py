@@ -25,17 +25,24 @@ from collections import defaultdict
 
 from references.console_utils import ensure_utf8_stdio
 
-# 复用 feishu_reader 的 lark-cli 查找逻辑
+# 复用 feishu_reader 的 lark-cli 查找逻辑（找不到时返回 None 而非抛错）
 def _find_lark_cli():
     from shutil import which
+    env_path = os.environ.get("LARK_CLI", "")
+    if env_path and os.path.exists(env_path):
+        return env_path
     path = which("lark-cli")
     if path:
         return path
+    home = os.path.expanduser("~")
+    connector_dir = os.path.join(home, ".workbuddy", "binaries", "node", "cli-connector-packages")
     for p in [
-        os.path.join(os.path.expanduser("~"), ".workbuddy", "bin", "lark-cli"),
+        os.path.join(connector_dir, "lark-cli.cmd"),
+        os.path.join(connector_dir, "lark-cli"),
+        os.path.join(home, ".workbuddy", "bin", "lark-cli"),
         os.path.join(os.environ.get("LOCALAPPDATA", ""), "lark-cli", "lark-cli.exe"),
     ]:
-        if os.path.exists(p):
+        if p and os.path.exists(p):
             return p
     return None
 
